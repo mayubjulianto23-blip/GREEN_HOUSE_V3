@@ -3,54 +3,137 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Monitoring Smart Greenhouse (EMQX Cloud)</title>
-  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <title>GREEN HOUSE - Monitoring &amp; Kontrol</title>
+  <script src="https://unpkg.com/mqtt@5.10.3/dist/mqtt.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
     body { background: #0f172a; color: #f8fafc; min-height: 100vh; display: flex; justify-content: center; padding: 20px; }
-    .container { width: 100%; max-width: 720px; }
-    header { display: flex; justify-content: space-between; align-items: center; background: #1e293b; padding: 18px 22px; border-radius: 14px; margin-bottom: 18px; border: 1px solid #334155; }
-    header h1 { font-size: 1.25rem; color: #38bdf8; }
-    .badge { padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; white-space: nowrap; }
+    .container { width: 100%; max-width: 760px; }
+
+    /* Header 3 kolom: Kiri (SIANG/MALAM), Tengah (GREEN HOUSE), Kanan (ESP ON/OFF) */
+    header {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 10px;
+      background: #1e293b;
+      padding: 16px 20px;
+      border-radius: 14px;
+      margin-bottom: 16px;
+      border: 1px solid #334155;
+    }
+    .header-left { justify-self: start; }
+    .header-center { justify-self: center; text-align: center; }
+    .header-center h1 { font-size: 1.35rem; font-weight: 800; letter-spacing: 1.2px; color: #38bdf8; }
+    .header-right { justify-self: end; }
+    @media (max-width: 560px) {
+      header { grid-template-columns: 1fr 1fr; row-gap: 12px; }
+      .header-center { grid-column: 1 / -1; order: -1; }
+    }
+
+    .badge { display: inline-block; padding: 6px 13px; border-radius: 999px; font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
     .conn-ok { background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid #22c55e; }
     .conn-wait { background: rgba(234, 179, 8, 0.2); color: #facc15; border: 1px solid #eab308; }
     .conn-err { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid #ef4444; }
-    .alert-box { display: none; background: rgba(239, 68, 68, 0.18); border: 1px solid #ef4444; color: #fca5a5; padding: 14px; border-radius: 12px; margin-bottom: 18px; text-align: center; font-weight: 600; }
-    .offline-box { display: none; background: rgba(234, 179, 8, 0.15); border: 1px solid #eab308; color: #fde047; padding: 12px 14px; border-radius: 12px; margin-bottom: 18px; text-align: center; font-size: 0.88rem; }
+    .mode-siang { background: rgba(2, 132, 199, 0.22); color: #38bdf8; border: 1px solid #0284c7; }
+    .mode-malam { background: rgba(99, 102, 241, 0.24); color: #a5b4fc; border: 1px solid #6366f1; }
+    .mode-idle { background: #334155; color: #94a3b8; border: 1px solid #475569; }
+
+    .alert-box { display: none; background: rgba(239, 68, 68, 0.2); border: 1px solid #ef4444; color: #fecaca; padding: 14px; border-radius: 12px; margin-bottom: 16px; text-align: center; font-weight: 600; font-size: 0.9rem; line-height: 1.45; }
+    .offline-box { display: none; background: rgba(234, 179, 8, 0.15); border: 1px solid #eab308; color: #fde047; padding: 12px 14px; border-radius: 12px; margin-bottom: 16px; text-align: center; font-size: 0.88rem; }
+
     .panels { transition: opacity 0.25s ease; }
     .panels.is-offline { opacity: 0.55; }
-    .grid-sensor { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 18px; }
-    .grid-aktuator { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
-    @media (max-width: 600px) { .grid-sensor, .grid-aktuator { grid-template-columns: 1fr; } }
-    .card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 18px; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; }
-    .card-label { font-size: 0.82rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 8px; }
-    .card-value { font-size: 2rem; font-weight: 700; color: #f8fafc; }
-    .card-sub { font-size: 0.78rem; color: #64748b; margin-top: 6px; }
-    .card-sub.is-override { color: #fbbf24; font-weight: 600; }
-    .status-pill { display: inline-block; padding: 8px 18px; border-radius: 10px; font-size: 1.15rem; font-weight: 700; margin-top: 4px; }
+
+    /* Bagian 1: Keterangan Suhu, Kelembaban & Batas */
+    .section-card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+    .section-title { font-size: 0.85rem; font-weight: 700; color: #38bdf8; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 12px; }
+    .grid-sensor { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin-bottom: 14px; }
+    .sensor-box { background: #0f172a; border: 1px solid #334155; border-radius: 12px; padding: 16px; text-align: center; }
+    .sensor-label { font-size: 0.8rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+    .sensor-value { font-size: 2.1rem; font-weight: 800; color: #f8fafc; }
+    .sensor-note { font-size: 0.76rem; color: #64748b; margin-top: 4px; }
+    .sensor-note.is-err { color: #f87171; font-weight: 600; }
+
+    .batas-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .batas-item { background: #0f172a; border: 1px solid #334155; border-radius: 10px; padding: 10px 12px; font-size: 0.78rem; line-height: 1.45; }
+    .batas-item strong { display: block; color: #e2e8f0; margin-bottom: 2px; }
+    .batas-item span { color: #7dd3fc; font-weight: 600; }
+
+    /* Bagian 2: Pemilih Mode Kontrol (OTOMATIS vs MANUAL) */
+    .ctrl-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .ctrl-info { display: flex; flex-direction: column; gap: 4px; }
+    .ctrl-badge-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .ctrl-pill { padding: 5px 12px; border-radius: 8px; font-size: 0.82rem; font-weight: 800; letter-spacing: 0.4px; }
+    .ctrl-auto { background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid #22c55e; }
+    .ctrl-manual { background: rgba(245, 158, 11, 0.22); color: #fbbf24; border: 1px solid #f59e0b; }
+    .ctrl-desc { font-size: 0.78rem; color: #94a3b8; }
+    .ctrl-switch-btns { display: flex; gap: 8px; }
+    .btn-mode { padding: 9px 14px; border-radius: 9px; border: 1px solid #475569; background: #0f172a; color: #cbd5e1; font-size: 0.82rem; font-weight: 700; cursor: pointer; transition: all 0.15s ease; }
+    .btn-mode:hover:not(:disabled) { border-color: #38bdf8; color: #ffffff; }
+    .btn-mode:disabled { opacity: 0.35; cursor: not-allowed; }
+    .btn-mode.active-auto { background: #16a34a; border-color: #22c55e; color: #ffffff; }
+    .btn-mode.active-manual { background: #d97706; border-color: #f59e0b; color: #ffffff; }
+
+    /* Bagian 3: Output & Kontrol Manual (KIPAS, FOG, BUZZER) */
+    .grid-aktuator { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 16px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 18px; text-align: center; display: flex; flex-direction: column; justify-content: space-between; align-items: center; }
+    .card-label { font-size: 0.88rem; font-weight: 700; color: #e2e8f0; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 8px; }
+    .status-pill { display: inline-block; padding: 8px 20px; border-radius: 10px; font-size: 1.15rem; font-weight: 800; margin: 4px 0; }
     .st-on { background: #16a34a; color: #ffffff; }
     .st-off { background: #334155; color: #94a3b8; }
     .st-hold { background: #d97706; color: #ffffff; }
     .st-alarm { background: #dc2626; color: #ffffff; animation: blink 0.8s infinite; }
-    .st-siang { background: #0284c7; color: #ffffff; }
-    .st-malam { background: #4f46e5; color: #ffffff; }
-    .btn-group { display: flex; gap: 8px; width: 100%; margin-top: 12px; }
-    .btn-ctrl { flex: 1; padding: 8px 0; border: none; border-radius: 8px; font-size: 0.82rem; font-weight: 700; cursor: pointer; transition: transform 0.1s ease, opacity 0.2s ease; }
+    .card-sub { font-size: 0.76rem; color: #94a3b8; margin-top: 6px; }
+    .btn-group { display: flex; gap: 8px; width: 100%; margin-top: 14px; }
+    .btn-ctrl { flex: 1; padding: 9px 0; border: none; border-radius: 8px; font-size: 0.84rem; font-weight: 800; cursor: pointer; transition: transform 0.1s ease, opacity 0.2s ease; }
     .btn-ctrl:active:not(:disabled) { transform: scale(0.96); }
-    .btn-ctrl:disabled { opacity: 0.35; cursor: not-allowed; }
+    .btn-ctrl:disabled { opacity: 0.32; cursor: not-allowed; }
     .btn-on { background: #22c55e; color: #052e16; }
     .btn-on:hover:not(:disabled) { background: #4ade80; }
     .btn-off { background: #ef4444; color: #ffffff; }
     .btn-off:hover:not(:disabled) { background: #f87171; }
+
+    /* Bagian 4: Input Batas Suhu & Kelembaban Per Bagian (3 Bagian Terpisah) */
+    .grid-config-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .cfg-card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; }
+    .cfg-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+    .cfg-title { font-size: 0.92rem; font-weight: 800; color: #38bdf8; text-transform: uppercase; letter-spacing: 0.5px; }
+    .cfg-pill { font-size: 0.7rem; font-weight: 600; color: #4ade80; background: rgba(34, 197, 94, 0.14); border: 1px solid rgba(34, 197, 94, 0.35); padding: 2px 8px; border-radius: 999px; }
+    .cfg-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; text-align: left; }
+    .cfg-field label { font-size: 0.76rem; color: #94a3b8; }
+    .cfg-input { width: 100%; background: #0f172a; color: #f8fafc; border: 1px solid #475569; border-radius: 8px; padding: 8px 10px; font-size: 0.92rem; font-weight: 700; }
+    .cfg-input:focus { outline: none; border-color: #38bdf8; }
+    .cfg-input:disabled { opacity: 0.45; cursor: not-allowed; }
+    .cfg-msg { min-height: 32px; font-size: 0.75rem; color: #94a3b8; margin-bottom: 10px; line-height: 1.35; }
+    .cfg-msg.ok { color: #4ade80; }
+    .cfg-msg.warn { color: #fbbf24; }
+    .cfg-msg.err { color: #f87171; }
+    .btn-save { width: 100%; padding: 9px 12px; border: none; border-radius: 8px; background: #0284c7; color: #ffffff; font-size: 0.82rem; font-weight: 700; cursor: pointer; }
+    .btn-save:hover:not(:disabled) { background: #38bdf8; color: #0f172a; }
+    .btn-save:disabled { opacity: 0.35; cursor: not-allowed; }
+
+    @media (max-width: 680px) {
+      .grid-sensor, .batas-grid, .grid-aktuator, .grid-config-3 { grid-template-columns: 1fr; }
+    }
+
     @keyframes blink { 50% { opacity: 0.45; } }
-    footer { text-align: center; font-size: 0.78rem; color: #64748b; margin-top: 20px; }
+    footer { text-align: center; font-size: 0.78rem; color: #64748b; margin-top: 18px; }
   </style>
 </head>
 <body>
   <div class="container">
+    <!-- HEADER: Kiri (SIANG/MALAM), Tengah (GREEN HOUSE), Kanan (ESP ON/OFF) -->
     <header>
-      <h1>Smart Greenhouse Monitor</h1>
-      <span id="conn-badge" class="badge conn-wait">Menghubungkan Broker...</span>
+      <div class="header-left">
+        <span id="val-mode" class="badge mode-idle">MODE: --</span>
+      </div>
+      <div class="header-center">
+        <h1>GREEN HOUSE</h1>
+      </div>
+      <div class="header-right">
+        <span id="conn-badge" class="badge conn-wait">Menghubungkan...</span>
+      </div>
     </header>
 
     <div id="offline-alert" class="offline-box">
@@ -58,51 +141,166 @@
     </div>
 
     <div id="sensor-alert" class="alert-box">
-      PERINGATAN: Sensor DHT22 gagal terbaca di ESP32! Periksa kabel GPIO 4.
+      PERINGATAN: Sensor DHT22 gagal membaca data! Kontrol otomatis dialihkan ke <strong>KONTROL MANUAL</strong> dan semua output di-reset <strong>OFF</strong>.
     </div>
 
     <div id="dashboard-panels" class="panels">
-      <div class="grid-sensor">
-        <div class="card">
-          <div class="card-label">Mode Cahaya (LDR)</div>
-          <div id="val-mode" class="status-pill st-off">--</div>
-          <div class="card-sub">Otomatis dari Sensor LDR</div>
+      <!-- KETERANGAN SUHU, KELEMBABAN & BATAS AKTIF -->
+      <div class="section-card">
+        <div class="section-title">Keterangan Suhu, Kelembaban &amp; Batas Aktif</div>
+        <div class="grid-sensor">
+          <div class="sensor-box">
+            <div class="sensor-label">Suhu Udara (DHT22)</div>
+            <div id="val-suhu" class="sensor-value">--.- °C</div>
+            <div id="note-suhu" class="sensor-note">Menunggu pembacaan sensor...</div>
+          </div>
+          <div class="sensor-box">
+            <div class="sensor-label">Kelembaban Udara (DHT22)</div>
+            <div id="val-lembab" class="sensor-value">--.- %</div>
+            <div id="note-lembab" class="sensor-note">Menunggu pembacaan sensor...</div>
+          </div>
         </div>
-        <div class="card">
-          <div class="card-label">Suhu Udara</div>
-          <div id="val-suhu" class="card-value">--.- °C</div>
-        </div>
-        <div class="card">
-          <div class="card-label">Kelembaban</div>
-          <div id="val-lembab" class="card-value">-- %</div>
+
+        <div class="batas-grid">
+          <div class="batas-item">
+            <strong>Batas Kipas (Siang)</strong>
+            <span id="info-batas-kipas">ON &gt; --.- °C | OFF &lt; --.- °C</span>
+          </div>
+          <div class="batas-item">
+            <strong>Batas Fog (Siang)</strong>
+            <span id="info-batas-fog">ON &lt; --.- % | OFF &gt; --.- %</span>
+          </div>
+          <div class="batas-item">
+            <strong>Batas Buzzer (Malam)</strong>
+            <span id="info-batas-buzzer">ON &gt; --.- °C | OFF &lt; --.- °C</span>
+          </div>
         </div>
       </div>
 
-      <div class="grid-aktuator">
-        <div class="card">
-          <div class="card-label">2 Kipas Ventilasi</div>
-          <div id="st-kipas" class="status-pill st-off">OFF</div>
-          <div id="sub-kipas" class="card-sub">Relay Ch 1 (Otomatis)</div>
-          <div class="btn-group">
-            <button class="btn-ctrl btn-on" onclick="kirimPerintah('kipas', 'ON')" disabled>ON</button>
-            <button class="btn-ctrl btn-off" onclick="kirimPerintah('kipas', 'OFF')" disabled>OFF</button>
+      <!-- PEMILIH MODE KONTROL: OTOMATIS vs MANUAL -->
+      <div class="section-card">
+        <div class="ctrl-bar">
+          <div class="ctrl-info">
+            <div class="ctrl-badge-row">
+              <span class="section-title" style="margin-bottom:0;">Mode Kontrol:</span>
+              <span id="ctrl-status-pill" class="ctrl-pill ctrl-auto">KONTROL OTOMATIS</span>
+            </div>
+            <span id="ctrl-desc" class="ctrl-desc">
+              Output mengikuti sensor. Pindah ke Manual akan me-reset semua output ke OFF, dan otomatis kembali ke Otomatis jika Wi-Fi putus atau web ditutup.
+            </span>
           </div>
-        </div>
-        <div class="card">
-          <div class="card-label">Fogger Ultrasonic</div>
-          <div id="st-fogger" class="status-pill st-off">OFF</div>
-          <div id="sub-fogger" class="card-sub">Relay Ch 2 (Otomatis)</div>
-          <div class="btn-group">
-            <button class="btn-ctrl btn-on" onclick="kirimPerintah('fogger', 'ON')" disabled>ON</button>
-            <button class="btn-ctrl btn-off" onclick="kirimPerintah('fogger', 'OFF')" disabled>OFF</button>
+          <div class="ctrl-switch-btns">
+            <button id="btn-mode-auto" class="btn-mode active-auto" type="button" onclick="ubahModeKontrol('AUTO')" disabled>
+              Kontrol Otomatis
+            </button>
+            <button id="btn-mode-manual" class="btn-mode" type="button" onclick="ubahModeKontrol('MANUAL')" disabled>
+              Kontrol Manual
+            </button>
           </div>
-        </div>
-        <div class="card">
-          <div class="card-label">Alarm Suhu Malam</div>
-          <div id="st-alarm" class="status-pill st-off">OFF</div>
-          <div class="card-sub">Buzzer Aktif Mode Malam</div>
         </div>
       </div>
+
+      <!-- KETERANGAN OUTPUT & KONTROL MANUAL: KIPAS, FOG, BUZZER -->
+      <div class="grid-aktuator">
+        <div class="card">
+          <div>
+            <div class="card-label">Kipas</div>
+            <div id="st-kipas" class="status-pill st-off">OFF</div>
+            <div id="sub-kipas" class="card-sub">Relay Ch 1 (Otomatis)</div>
+          </div>
+          <div class="btn-group">
+            <button class="btn-ctrl btn-on" type="button" onclick="kirimPerintah('kipas', 'ON')" disabled>ON</button>
+            <button class="btn-ctrl btn-off" type="button" onclick="kirimPerintah('kipas', 'OFF')" disabled>OFF</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div>
+            <div class="card-label">Fog</div>
+            <div id="st-fogger" class="status-pill st-off">OFF</div>
+            <div id="sub-fogger" class="card-sub">Relay Ch 2 (Otomatis)</div>
+          </div>
+          <div class="btn-group">
+            <button class="btn-ctrl btn-on" type="button" onclick="kirimPerintah('fogger', 'ON')" disabled>ON</button>
+            <button class="btn-ctrl btn-off" type="button" onclick="kirimPerintah('fogger', 'OFF')" disabled>OFF</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div>
+            <div class="card-label">Buzzer</div>
+            <div id="st-alarm" class="status-pill st-off">OFF</div>
+            <div id="sub-alarm" class="card-sub">Alarm Suhu Malam (Otomatis)</div>
+          </div>
+          <div class="btn-group">
+            <button class="btn-ctrl btn-on" type="button" onclick="kirimPerintah('buzzer', 'ON')" disabled>ON</button>
+            <button class="btn-ctrl btn-off" type="button" onclick="kirimPerintah('buzzer', 'OFF')" disabled>OFF</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- INPUT BATAS SUHU & KELEMBABAN: 3 BAGIAN TERPISAH (KIPAS, FOG, BUZZER) -->
+    <div class="grid-config-3">
+      <!-- Bagian 1: KIPAS -->
+      <form id="form-cfg-kipas" class="cfg-card">
+        <div>
+          <div class="cfg-head">
+            <span class="cfg-title">Batas Kipas</span>
+            <span id="pill-cfg-kipas" class="cfg-pill">Aktif: --</span>
+          </div>
+          <div class="cfg-field">
+            <label for="inp-k-on">Suhu Kipas ON (°C)</label>
+            <input id="inp-k-on" class="cfg-input" type="number" step="0.1" min="-40" max="80" required disabled />
+          </div>
+          <div class="cfg-field">
+            <label for="inp-k-off">Suhu Kipas OFF (°C)</label>
+            <input id="inp-k-off" class="cfg-input" type="number" step="0.1" min="-40" max="80" required disabled />
+          </div>
+          <div id="msg-cfg-kipas" class="cfg-msg">Menunggu data ESP32...</div>
+        </div>
+        <button id="btn-save-kipas" class="btn-save" type="submit" disabled>Simpan Kipas</button>
+      </form>
+
+      <!-- Bagian 2: FOG -->
+      <form id="form-cfg-fog" class="cfg-card">
+        <div>
+          <div class="cfg-head">
+            <span class="cfg-title">Batas Fog</span>
+            <span id="pill-cfg-fog" class="cfg-pill">Aktif: --</span>
+          </div>
+          <div class="cfg-field">
+            <label for="inp-f-on">Kelembaban Fog ON (%)</label>
+            <input id="inp-f-on" class="cfg-input" type="number" step="0.1" min="0" max="100" required disabled />
+          </div>
+          <div class="cfg-field">
+            <label for="inp-f-off">Kelembaban Fog OFF (%)</label>
+            <input id="inp-f-off" class="cfg-input" type="number" step="0.1" min="0" max="100" required disabled />
+          </div>
+          <div id="msg-cfg-fog" class="cfg-msg">Menunggu data ESP32...</div>
+        </div>
+        <button id="btn-save-fog" class="btn-save" type="submit" disabled>Simpan Fog</button>
+      </form>
+
+      <!-- Bagian 3: BUZZER -->
+      <form id="form-cfg-buzzer" class="cfg-card">
+        <div>
+          <div class="cfg-head">
+            <span class="cfg-title">Batas Buzzer</span>
+            <span id="pill-cfg-buzzer" class="cfg-pill">Aktif: --</span>
+          </div>
+          <div class="cfg-field">
+            <label for="inp-a-on">Suhu Buzzer ON (°C)</label>
+            <input id="inp-a-on" class="cfg-input" type="number" step="0.1" min="-40" max="80" required disabled />
+          </div>
+          <div class="cfg-field">
+            <label for="inp-a-off">Suhu Buzzer OFF (°C)</label>
+            <input id="inp-a-off" class="cfg-input" type="number" step="0.1" min="-40" max="80" required disabled />
+          </div>
+          <div id="msg-cfg-buzzer" class="cfg-msg">Menunggu data ESP32...</div>
+        </div>
+        <button id="btn-save-buzzer" class="btn-save" type="submit" disabled>Simpan Buzzer</button>
+      </form>
     </div>
 
     <footer id="last-update">Menunggu data pertama dari ESP32...</footer>
@@ -110,77 +308,362 @@
 
   <script>
     const BROKER_URL   = "wss://iaa1a1da.ala.asia-southeast1.emqxsl.com:8084/mqtt";
-    const MQTT_USER    = "GREENHOUSE";
-    const MQTT_PASS    = "123456789";
+    const MQTT_USER    = "ESP32_GREENHOUSE";
+    const MQTT_PASS    = "tanyayangbuat";
     const TOPIC_DATA   = "smartgreenhouse/project01/data";
     const TOPIC_STATUS = "smartgreenhouse/project01/status";
     const TOPIC_CMD    = "smartgreenhouse/project01/cmd";
+    const TOPIC_CONFIG = "smartgreenhouse/project01/config";
+    const TOPIC_HB     = "smartgreenhouse/project01/hb";
 
-    const connBadge    = document.getElementById("conn-badge");
-    const offlineAlert = document.getElementById("offline-alert");
-    const sensorAlert  = document.getElementById("sensor-alert");
-    const panels       = document.getElementById("dashboard-panels");
-    const valMode      = document.getElementById("val-mode");
-    const valSuhu      = document.getElementById("val-suhu");
-    const valLembab    = document.getElementById("val-lembab");
-    const stKipas      = document.getElementById("st-kipas");
-    const subKipas     = document.getElementById("sub-kipas");
-    const stFogger     = document.getElementById("st-fogger");
-    const subFogger    = document.getElementById("sub-fogger");
-    const stAlarm      = document.getElementById("st-alarm");
-    const lastUpdate   = document.getElementById("last-update");
-    const tombolKontrol = document.querySelectorAll(".btn-ctrl");
+    const HISTERESIS_MIN_SUHU   = 0.5;
+    const HISTERESIS_MIN_LEMBAB = 1.0;
+
+    const connBadge      = document.getElementById("conn-badge");
+    const offlineAlert   = document.getElementById("offline-alert");
+    const sensorAlert    = document.getElementById("sensor-alert");
+    const panels         = document.getElementById("dashboard-panels");
+    const valMode        = document.getElementById("val-mode");
+    const valSuhu        = document.getElementById("val-suhu");
+    const noteSuhu       = document.getElementById("note-suhu");
+    const valLembab      = document.getElementById("val-lembab");
+    const noteLembab     = document.getElementById("note-lembab");
+
+    const infoBatasKipas  = document.getElementById("info-batas-kipas");
+    const infoBatasFog    = document.getElementById("info-batas-fog");
+    const infoBatasBuzzer = document.getElementById("info-batas-buzzer");
+
+    const ctrlStatusPill = document.getElementById("ctrl-status-pill");
+    const ctrlDesc       = document.getElementById("ctrl-desc");
+    const btnModeAuto    = document.getElementById("btn-mode-auto");
+    const btnModeManual  = document.getElementById("btn-mode-manual");
+
+    const stKipas        = document.getElementById("st-kipas");
+    const subKipas       = document.getElementById("sub-kipas");
+    const stFogger       = document.getElementById("st-fogger");
+    const subFogger      = document.getElementById("sub-fogger");
+    const stAlarm        = document.getElementById("st-alarm");
+    const subAlarm       = document.getElementById("sub-alarm");
+    const lastUpdate     = document.getElementById("last-update");
+    const tombolKontrol  = document.querySelectorAll(".btn-ctrl");
+
+    const bagianCfg = {
+      kipas: {
+        form: document.getElementById("form-cfg-kipas"),
+        inpOn: document.getElementById("inp-k-on"),
+        inpOff: document.getElementById("inp-k-off"),
+        pill: document.getElementById("pill-cfg-kipas"),
+        msg: document.getElementById("msg-cfg-kipas"),
+        btn: document.getElementById("btn-save-kipas"),
+        sudahDiisi: false,
+        sedangDiedit: false,
+        menungguBalasan: false,
+        seqSaatKirim: null
+      },
+      fog: {
+        form: document.getElementById("form-cfg-fog"),
+        inpOn: document.getElementById("inp-f-on"),
+        inpOff: document.getElementById("inp-f-off"),
+        pill: document.getElementById("pill-cfg-fog"),
+        msg: document.getElementById("msg-cfg-fog"),
+        btn: document.getElementById("btn-save-fog"),
+        sudahDiisi: false,
+        sedangDiedit: false,
+        menungguBalasan: false,
+        seqSaatKirim: null
+      },
+      buzzer: {
+        form: document.getElementById("form-cfg-buzzer"),
+        inpOn: document.getElementById("inp-a-on"),
+        inpOff: document.getElementById("inp-a-off"),
+        pill: document.getElementById("pill-cfg-buzzer"),
+        msg: document.getElementById("msg-cfg-buzzer"),
+        btn: document.getElementById("btn-save-buzzer"),
+        sudahDiisi: false,
+        sedangDiedit: false,
+        menungguBalasan: false,
+        seqSaatKirim: null
+      }
+    };
 
     let statusESP = null;
     let sensorSedangError = false;
+    let modeKontrolManual = false;
+    let waktuDataTerakhir = null;
+    let cfgSeqTerakhir = null;
+
+    function parseAngkaValid(nilai) {
+      if (typeof nilai === "number") {
+        return Number.isFinite(nilai) ? nilai : null;
+      }
+      if (typeof nilai === "string" && nilai.trim() !== "") {
+        const hasil = Number(nilai);
+        return Number.isFinite(hasil) ? hasil : null;
+      }
+      return null;
+    }
+
+    function setPesanBagian(nama, teks, kelas) {
+      const b = bagianCfg[nama];
+      b.msg.textContent = teks;
+      b.msg.className = "cfg-msg" + (kelas ? " " + kelas : "");
+    }
+
+    function perbaruiTampilanModeKontrol() {
+      if (modeKontrolManual) {
+        ctrlStatusPill.textContent = "KONTROL MANUAL";
+        ctrlStatusPill.className = "ctrl-pill ctrl-manual";
+        btnModeManual.classList.add("active-manual");
+        btnModeAuto.classList.remove("active-auto");
+        ctrlDesc.textContent = sensorSedangError
+          ? "Sensor gagal membaca: mode otomatis berpindah ke Manual. Semua output dimulai dari OFF dan dapat dikendalikan manual."
+          : "Mode Manual aktif (tanpa batas 5 detik). Kembali otomatis ke Kontrol Otomatis jika Wi-Fi putus atau web ditutup.";
+      } else {
+        ctrlStatusPill.textContent = "KONTROL OTOMATIS";
+        ctrlStatusPill.className = "ctrl-pill ctrl-auto";
+        btnModeAuto.classList.add("active-auto");
+        btnModeManual.classList.remove("active-manual");
+        ctrlDesc.textContent = "Output dikendalikan otomatis oleh sensor. Beralih ke Manual akan me-reset semua output ke OFF.";
+      }
+    }
 
     function perbaruiStatusTombol() {
-      const bolehKontrol = (client && client.connected && statusESP === "online" && !sensorSedangError);
+      const espSiap = (client && client.connected && statusESP === "online");
+
+      // Tombol pindah mode:
+      btnModeManual.disabled = !espSiap || modeKontrolManual;
+      btnModeAuto.disabled   = !espSiap || !modeKontrolManual || sensorSedangError;
+
+      // Tombol manual ON/OFF Kipas, Fog, Buzzer aktif hanya saat KONTROL MANUAL:
+      const bolehManual = espSiap && modeKontrolManual;
       tombolKontrol.forEach(btn => {
-        btn.disabled = !bolehKontrol;
+        btn.disabled = !bolehManual;
+      });
+
+      // Form batas per bagian aktif selama ESP32 online:
+      Object.values(bagianCfg).forEach(b => {
+        b.inpOn.disabled  = !espSiap;
+        b.inpOff.disabled = !espSiap;
+        b.btn.disabled    = !espSiap;
       });
     }
 
-    function kirimPerintah(target, aksi) {
-      if (!client || !client.connected || statusESP !== "online") return;
-      const payload = JSON.stringify({ target: target, aksi: aksi });
-      client.publish(TOPIC_CMD, payload, { qos: 0, retain: false });
+    function sinkronBagianKonfig(nama, valOn, valOff, satuan, seq, cfgOk, cfgBagian) {
+      const b = bagianCfg[nama];
+      const onStr  = valOn.toFixed(1);
+      const offStr = valOff.toFixed(1);
+
+      if (nama === "fog") {
+        b.pill.textContent = `Aktif: <${onStr} / >${offStr}${satuan}`;
+      } else {
+        b.pill.textContent = `Aktif: >${onStr} / <${offStr}${satuan}`;
+      }
+
+      if (b.menungguBalasan) {
+        const balasanTiba = (seq === null) || (seq !== b.seqSaatKirim);
+        if (!balasanTiba) return;
+
+        b.menungguBalasan = false;
+        if (!b.sedangDiedit) {
+          b.inpOn.value  = onStr;
+          b.inpOff.value = offStr;
+          b.sudahDiisi   = true;
+        }
+
+        if (cfgOk) {
+          setPesanBagian(nama, "Tersimpan di ESP32 & aktif.", "ok");
+        } else {
+          setPesanBagian(nama, "Ditolak ESP32 (cek rentang/histeresis).", "err");
+        }
+        return;
+      }
+
+      if (!b.sudahDiisi || !b.sedangDiedit) {
+        b.inpOn.value  = onStr;
+        b.inpOff.value = offStr;
+        b.sudahDiisi   = true;
+        if (!b.sedangDiedit) {
+          if (cfgBagian === nama && seq !== null && seq !== cfgSeqTerakhir && !cfgOk) {
+            setPesanBagian(nama, "Revisi ditolak ESP32.", "err");
+          } else {
+            setPesanBagian(nama, "Tersinkron dengan ESP32.", "");
+          }
+        }
+      }
     }
 
-    function resetTampilanError() {
-      valMode.textContent = "--";
-      valMode.className = "status-pill st-off";
-      valSuhu.textContent = "--.- °C";
-      valLembab.textContent = "-- %";
+    function sinkronSemuaKonfig(data) {
+      const cfg = data.cfg;
+      if (!cfg || typeof cfg !== "object") return;
 
-      stKipas.textContent = "OFF";
-      stKipas.className = "status-pill st-off";
-      subKipas.textContent = "Relay Ch 1 (Otomatis)";
-      subKipas.classList.remove("is-override");
+      const kOn  = parseAngkaValid(cfg.kOn);
+      const kOff = parseAngkaValid(cfg.kOff);
+      const fOn  = parseAngkaValid(cfg.fOn);
+      const fOff = parseAngkaValid(cfg.fOff);
+      const aOn  = parseAngkaValid(cfg.aOn);
+      const aOff = parseAngkaValid(cfg.aOff);
+      if ([kOn, kOff, fOn, fOff, aOn, aOff].some(v => v === null)) return;
 
-      stFogger.textContent = "OFF";
-      stFogger.className = "status-pill st-off";
-      subFogger.textContent = "Relay Ch 2 (Otomatis)";
-      subFogger.classList.remove("is-override");
+      // Update keterangan batas di panel sensor & batas aktif:
+      infoBatasKipas.textContent  = `ON > ${kOn.toFixed(1)} °C | OFF < ${kOff.toFixed(1)} °C`;
+      infoBatasFog.textContent    = `ON < ${fOn.toFixed(1)} % | OFF > ${fOff.toFixed(1)} %`;
+      infoBatasBuzzer.textContent = `ON > ${aOn.toFixed(1)} °C | OFF < ${aOff.toFixed(1)} °C`;
 
-      stAlarm.textContent = "OFF";
-      stAlarm.className = "status-pill st-off";
+      const seq = parseAngkaValid(data.cfgSeq);
+      const cfgOk = (data.cfgOk !== false);
+      const cfgBagian = typeof data.cfgBagian === "string" ? data.cfgBagian : "";
+
+      sinkronBagianKonfig("kipas", kOn, kOff, "°C", seq, cfgOk, cfgBagian);
+      sinkronBagianKonfig("fog", fOn, fOff, "%", seq, cfgOk, cfgBagian);
+      sinkronBagianKonfig("buzzer", aOn, aOff, "°C", seq, cfgOk, cfgBagian);
+
+      if (seq !== null) {
+        cfgSeqTerakhir = seq;
+      }
+    }
+
+    // Event input & submit untuk masing-masing dari 3 bagian terpisah:
+    Object.entries(bagianCfg).forEach(([nama, b]) => {
+      [b.inpOn, b.inpOff].forEach(inp => {
+        inp.addEventListener("input", () => {
+          b.sedangDiedit = true;
+          b.menungguBalasan = false;
+          setPesanBagian(nama, "Perubahan belum disimpan.", "warn");
+        });
+      });
+
+      b.form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (!client || !client.connected || statusESP !== "online") return;
+
+        const vOn  = parseAngkaValid(b.inpOn.value);
+        const vOff = parseAngkaValid(b.inpOff.value);
+        if (vOn === null || vOff === null) {
+          setPesanBagian(nama, "Isi kedua kolom dengan angka.", "err");
+          return;
+        }
+
+        const on10  = Math.round(vOn * 10);
+        const off10 = Math.round(vOff * 10);
+        let payloadObj = null;
+
+        if (nama === "kipas" || nama === "buzzer") {
+          const min10 = Math.round(HISTERESIS_MIN_SUHU * 10);
+          if (on10 < -400 || on10 > 800 || off10 < -400 || off10 > 800) {
+            setPesanBagian(nama, "Suhu harus -40.0 s.d. 80.0 °C.", "err");
+            return;
+          }
+          if ((on10 - off10) < min10) {
+            setPesanBagian(nama, "Batas ON harus >= 0.5 °C di atas OFF.", "err");
+            return;
+          }
+          if (nama === "kipas") {
+            payloadObj = { bagian: "kipas", kOn: Number((on10 / 10).toFixed(1)), kOff: Number((off10 / 10).toFixed(1)) };
+          } else {
+            payloadObj = { bagian: "buzzer", aOn: Number((on10 / 10).toFixed(1)), aOff: Number((off10 / 10).toFixed(1)) };
+          }
+        } else if (nama === "fog") {
+          const min10 = Math.round(HISTERESIS_MIN_LEMBAB * 10);
+          if (on10 < 0 || on10 > 1000 || off10 < 0 || off10 > 1000) {
+            setPesanBagian(nama, "Kelembaban harus 0.0 s.d. 100.0 %.", "err");
+            return;
+          }
+          if ((off10 - on10) < min10) {
+            setPesanBagian(nama, "Batas OFF harus >= 1.0 % di atas ON.", "err");
+            return;
+          }
+          payloadObj = { bagian: "fog", fOn: Number((on10 / 10).toFixed(1)), fOff: Number((off10 / 10).toFixed(1)) };
+        }
+
+        b.sedangDiedit = false;
+        b.menungguBalasan = true;
+        b.seqSaatKirim = cfgSeqTerakhir;
+        setPesanBagian(nama, "Menyimpan ke ESP32...", "warn");
+        client.publish(TOPIC_CONFIG, JSON.stringify(payloadObj), { qos: 0, retain: false });
+      });
+    });
+
+    function ubahModeKontrol(mode) {
+      if (!client || !client.connected || statusESP !== "online") return;
+      if (mode !== "AUTO" && mode !== "MANUAL") return;
+      if (mode === "AUTO" && sensorSedangError) return;
+      client.publish(TOPIC_CMD, JSON.stringify({ mode: mode }), { qos: 0, retain: false });
+    }
+
+    function kirimPerintah(target, aksi) {
+      if (!client || !client.connected || statusESP !== "online" || !modeKontrolManual) return;
+      if (!["kipas", "fogger", "buzzer"].includes(target) || !["ON", "OFF"].includes(aksi)) return;
+      client.publish(TOPIC_CMD, JSON.stringify({ target: target, aksi: aksi }), { qos: 0, retain: false });
+    }
+
+    function perbaruiTampilanStatusESP() {
+      if (statusESP === "online") {
+        connBadge.textContent = "ESP32 Online";
+        connBadge.className = "badge conn-ok";
+        offlineAlert.style.display = "none";
+        panels.classList.remove("is-offline");
+      } else if (statusESP === "offline") {
+        connBadge.textContent = "ESP32 Offline";
+        connBadge.className = "badge conn-err";
+        offlineAlert.style.display = "block";
+        panels.classList.add("is-offline");
+      } else {
+        connBadge.textContent = "Menunggu ESP32...";
+        connBadge.className = "badge conn-wait";
+        offlineAlert.style.display = "none";
+        panels.classList.remove("is-offline");
+      }
+    }
+
+    function perbaruiTeksFooter() {
+      if (!waktuDataTerakhir) {
+        lastUpdate.textContent = statusESP === "offline"
+          ? "ESP32 sedang offline dan belum ada data tersimpan."
+          : "Menunggu data pertama dari ESP32...";
+        return;
+      }
+
+      if (sensorSedangError) {
+        lastUpdate.textContent = "Sensor DHT22 gagal membaca (Mode Manual aktif) pukul " + waktuDataTerakhir;
+        return;
+      }
+
+      lastUpdate.textContent = (statusESP === "offline"
+        ? "Data terakhir sebelum offline diterima pukul "
+        : "Data real-time diperbarui pukul ") + waktuDataTerakhir;
     }
 
     const client = mqtt.connect(BROKER_URL, {
-      clientId: "WebGH-" + Math.random().toString(16).substr(2, 8),
+      clientId: "WebGH-" + Math.random().toString(16).slice(2, 10),
       username: MQTT_USER,
       password: MQTT_PASS,
       clean: true,
       reconnectPeriod: 3000
     });
 
-    client.on("connect", () => {
-      if (statusESP === null) {
-        connBadge.textContent = "Menunggu ESP32...";
-        connBadge.className = "badge conn-wait";
+    function kirimHeartbeatWeb() {
+      if (client && client.connected && statusESP === "online") {
+        client.publish(TOPIC_HB, "{\"hb\":1}", { qos: 0, retain: false });
       }
+    }
+
+    setInterval(kirimHeartbeatWeb, 2000);
+
+    function sinyalWebDitutup() {
+      if (client && client.connected && modeKontrolManual) {
+        try {
+          client.publish(TOPIC_CMD, JSON.stringify({ mode: "AUTO" }), { qos: 0, retain: false });
+        } catch (e) {}
+      }
+    }
+
+    window.addEventListener("pagehide", sinyalWebDitutup);
+    window.addEventListener("beforeunload", sinyalWebDitutup);
+
+    client.on("connect", () => {
+      perbaruiTampilanStatusESP();
       client.subscribe([TOPIC_DATA, TOPIC_STATUS]);
+      kirimHeartbeatWeb();
       perbaruiStatusTombol();
     });
 
@@ -206,75 +689,90 @@
       const teks = message.toString().trim();
 
       if (topic === TOPIC_STATUS) {
-        statusESP = teks;
-        if (teks === "online") {
-          connBadge.textContent = "ESP32 Online";
-          connBadge.className = "badge conn-ok";
-          offlineAlert.style.display = "none";
-          panels.classList.remove("is-offline");
-        } else {
-          connBadge.textContent = "ESP32 Offline";
-          connBadge.className = "badge conn-err";
-          offlineAlert.style.display = "block";
-          panels.classList.add("is-offline");
+        statusESP = teks === "online" ? "online" : "offline";
+        perbaruiTampilanStatusESP();
+        if (statusESP === "online") {
+          kirimHeartbeatWeb();
         }
         perbaruiStatusTombol();
+        perbaruiTeksFooter();
         return;
       }
 
       if (topic === TOPIC_DATA) {
         try {
           const data = JSON.parse(teks);
-          const waktu = new Date().toLocaleTimeString("id-ID");
-
-          if (data.error) {
-            sensorSedangError = true;
-            sensorAlert.style.display = "block";
-            resetTampilanError();
-            perbaruiStatusTombol();
-            lastUpdate.textContent = "Sensor Error (Aktuator dimatikan) pukul " + waktu;
+          if (data === null || typeof data !== "object" || Array.isArray(data)) {
             return;
           }
 
-          sensorSedangError = false;
-          sensorAlert.style.display = "none";
+          waktuDataTerakhir = new Date().toLocaleTimeString("id-ID");
+          sensorSedangError = (data.error === true);
+          modeKontrolManual = (data.ctrl === "MANUAL");
+
+          sinkronSemuaKonfig(data);
+          perbaruiTampilanModeKontrol();
           perbaruiStatusTombol();
 
-          valMode.textContent = data.mode;
-          valMode.className = "status-pill " + (data.mode === "MALAM" ? "st-malam" : "st-siang");
-
-          valSuhu.textContent = Number(data.suhu).toFixed(1) + " °C";
-          valLembab.textContent = Number(data.lembab).toFixed(0) + " %";
-
-          stKipas.textContent = data.kipas;
-          stKipas.className = "status-pill " + (data.kipas === "ON" ? "st-on" : "st-off");
-          if (data.ovKipas) {
-            subKipas.textContent = "Override Manual (5 dtk)";
-            subKipas.classList.add("is-override");
+          // Mode cahaya SIANG / MALAM di kiri atas
+          if (data.mode === "MALAM") {
+            valMode.textContent = "MODE: MALAM";
+            valMode.className = "badge mode-malam";
+          } else if (data.mode === "SIANG") {
+            valMode.textContent = "MODE: SIANG";
+            valMode.className = "badge mode-siang";
           } else {
-            subKipas.textContent = "Relay Ch 1 (Otomatis)";
-            subKipas.classList.remove("is-override");
+            valMode.textContent = "MODE: --";
+            valMode.className = "badge mode-idle";
           }
 
-          stFogger.textContent = data.fogger === "HLD" ? "HOLD" : data.fogger;
-          if (data.fogger === "ON") stFogger.className = "status-pill st-on";
-          else if (data.fogger === "HLD") stFogger.className = "status-pill st-hold";
-          else stFogger.className = "status-pill st-off";
-
-          if (data.ovFogger) {
-            subFogger.textContent = "Override Manual (5 dtk)";
-            subFogger.classList.add("is-override");
+          // Keterangan suhu & kelembaban (atau keterangan gagal membaca sensor)
+          if (sensorSedangError) {
+            sensorAlert.style.display = "block";
+            valSuhu.textContent = "GAGAL BACA";
+            valLembab.textContent = "GAGAL BACA";
+            noteSuhu.textContent = "Sensor DHT22 gagal terbaca di GPIO 4";
+            noteSuhu.className = "sensor-note is-err";
+            noteLembab.textContent = "Sensor DHT22 gagal terbaca di GPIO 4";
+            noteLembab.className = "sensor-note is-err";
           } else {
-            subFogger.textContent = "Relay Ch 2 (Otomatis)";
-            subFogger.classList.remove("is-override");
+            sensorAlert.style.display = "none";
+            const suhu = parseAngkaValid(data.suhu);
+            const lembab = parseAngkaValid(data.lembab);
+            valSuhu.textContent = suhu !== null ? suhu.toFixed(1) + " °C" : "--.- °C";
+            valLembab.textContent = lembab !== null ? lembab.toFixed(1) + " %" : "--.- %";
+            noteSuhu.textContent = "Pembacaan sensor normal";
+            noteSuhu.className = "sensor-note";
+            noteLembab.textContent = "Pembacaan sensor normal";
+            noteLembab.className = "sensor-note";
           }
 
-          stAlarm.textContent = data.alarm;
-          stAlarm.className = "status-pill " + (data.alarm === "ON" ? "st-alarm" : "st-off");
+          // Status output Kipas
+          const statusKipas = data.kipas === "ON" ? "ON" : "OFF";
+          stKipas.textContent = statusKipas;
+          stKipas.className = "status-pill " + (statusKipas === "ON" ? "st-on" : "st-off");
+          subKipas.textContent = modeKontrolManual ? "Relay Ch 1 (Manual)" : "Relay Ch 1 (Otomatis)";
 
-          lastUpdate.textContent = (statusESP === "offline"
-            ? "Data terakhir sebelum offline diterima pukul "
-            : "Data real-time diperbarui pukul ") + waktu;
+          // Status output Fog (HOLD hanya muncul saat Kontrol Otomatis)
+          if (data.fogger === "ON") {
+            stFogger.textContent = "ON";
+            stFogger.className = "status-pill st-on";
+          } else if (data.fogger === "HLD" && !modeKontrolManual) {
+            stFogger.textContent = "HOLD";
+            stFogger.className = "status-pill st-hold";
+          } else {
+            stFogger.textContent = "OFF";
+            stFogger.className = "status-pill st-off";
+          }
+          subFogger.textContent = modeKontrolManual ? "Relay Ch 2 (Manual)" : "Relay Ch 2 (Otomatis)";
+
+          // Status output Buzzer
+          const statusAlarm = data.alarm === "ON" ? "ON" : "OFF";
+          stAlarm.textContent = statusAlarm;
+          stAlarm.className = "status-pill " + (statusAlarm === "ON" ? "st-alarm" : "st-off");
+          subAlarm.textContent = modeKontrolManual ? "Buzzer (Manual)" : "Buzzer (Otomatis)";
+
+          perbaruiTeksFooter();
         } catch (e) {
           console.error("Format JSON tidak valid:", e);
         }
