@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Monitoring Smart Greenhouse (EMQX Cloud)</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    body { background: #0f172a; color: #f8fafc; min-height: 100vh; display: flex; justify-content: center; padding: 20px; }
+    .container { width: 100%; max-width: 720px; }
+    header { display: flex; justify-content: space-between; align-items: center; background: #1e293b; padding: 18px 22px; border-radius: 14px; margin-bottom: 18px; border: 1px solid #334155; }
+    header h1 { font-size: 1.25rem; color: #38bdf8; }
+    .badge { padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; white-space: nowrap; }
+    .conn-ok { background: rgba(34, 197, 94, 0.2); color: #4ade80; border: 1px solid #22c55e; }
+    .conn-wait { background: rgba(234, 179, 8, 0.2); color: #facc15; border: 1px solid #eab308; }
+    .conn-err { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid #ef4444; }
+    .alert-box { display: none; background: rgba(239, 68, 68, 0.18); border: 1px solid #ef4444; color: #fca5a5; padding: 14px; border-radius: 12px; margin-bottom: 18px; text-align: center; font-weight: 600; }
+    .offline-box { display: none; background: rgba(234, 179, 8, 0.15); border: 1px solid #eab308; color: #fde047; padding: 12px 14px; border-radius: 12px; margin-bottom: 18px; text-align: center; font-size: 0.88rem; }
+    .panels { transition: opacity 0.25s ease; }
+    .panels.is-offline { opacity: 0.55; }
+    .grid-sensor { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 18px; }
+    .grid-aktuator { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    @media (max-width: 600px) { .grid-sensor, .grid-aktuator { grid-template-columns: 1fr; } }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 18px; text-align: center; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+    .card-label { font-size: 0.82rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 8px; }
+    .card-value { font-size: 2rem; font-weight: 700; color: #f8fafc; }
+    .card-sub { font-size: 0.78rem; color: #64748b; margin-top: 6px; }
+    .card-sub.is-override { color: #fbbf24; font-weight: 600; }
+    .status-pill { display: inline-block; padding: 8px 18px; border-radius: 10px; font-size: 1.15rem; font-weight: 700; margin-top: 4px; }
+    .st-on { background: #16a34a; color: #ffffff; }
+    .st-off { background: #334155; color: #94a3b8; }
+    .st-hold { background: #d97706; color: #ffffff; }
+    .st-alarm { background: #dc2626; color: #ffffff; animation: blink 0.8s infinite; }
+    .st-siang { background: #0284c7; color: #ffffff; }
+    .st-malam { background: #4f46e5; color: #ffffff; }
+    .btn-group { display: flex; gap: 8px; width: 100%; margin-top: 12px; }
+    .btn-ctrl { flex: 1; padding: 8px 0; border: none; border-radius: 8px; font-size: 0.82rem; font-weight: 700; cursor: pointer; transition: transform 0.1s ease, opacity 0.2s ease; }
+    .btn-ctrl:active:not(:disabled) { transform: scale(0.96); }
+    .btn-ctrl:disabled { opacity: 0.35; cursor: not-allowed; }
+    .btn-on { background: #22c55e; color: #052e16; }
+    .btn-on:hover:not(:disabled) { background: #4ade80; }
+    .btn-off { background: #ef4444; color: #ffffff; }
+    .btn-off:hover:not(:disabled) { background: #f87171; }
+    @keyframes blink { 50% { opacity: 0.45; } }
+    footer { text-align: center; font-size: 0.78rem; color: #64748b; margin-top: 20px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Smart Greenhouse Monitor</h1>
+      <span id="conn-badge" class="badge conn-wait">Menghubungkan Broker...</span>
+    </header>
+
+    <div id="offline-alert" class="offline-box">
+      Perangkat ESP32 sedang <strong>OFFLINE</strong>. Data di bawah adalah pembacaan terakhir sebelum terputus.
+    </div>
+
+    <div id="sensor-alert" class="alert-box">
+      PERINGATAN: Sensor DHT22 gagal terbaca di ESP32! Periksa kabel GPIO 4.
+    </div>
+
+    <div id="dashboard-panels" class="panels">
+      <div class="grid-sensor">
+        <div class="card">
+          <div class="card-label">Mode Cahaya (LDR)</div>
+          <div id="val-mode" class="status-pill st-off">--</div>
+          <div class="card-sub">Otomatis dari Sensor LDR</div>
+        </div>
+        <div class="card">
+          <div class="card-label">Suhu Udara</div>
+          <div id="val-suhu" class="card-value">--.- °C</div>
+        </div>
+        <div class="card">
+          <div class="card-label">Kelembaban</div>
+          <div id="val-lembab" class="card-value">-- %</div>
+        </div>
+      </div>
+
+      <div class="grid-aktuator">
+        <div class="card">
+          <div class="card-label">2 Kipas Ventilasi</div>
+          <div id="st-kipas" class="status-pill st-off">OFF</div>
+          <div id="sub-kipas" class="card-sub">Relay Ch 1 (Otomatis)</div>
+          <div class="btn-group">
+            <button class="btn-ctrl btn-on" onclick="kirimPerintah('kipas', 'ON')" disabled>ON</button>
+            <button class="btn-ctrl btn-off" onclick="kirimPerintah('kipas', 'OFF')" disabled>OFF</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-label">Fogger Ultrasonic</div>
+          <div id="st-fogger" class="status-pill st-off">OFF</div>
+          <div id="sub-fogger" class="card-sub">Relay Ch 2 (Otomatis)</div>
+          <div class="btn-group">
+            <button class="btn-ctrl btn-on" onclick="kirimPerintah('fogger', 'ON')" disabled>ON</button>
+            <button class="btn-ctrl btn-off" onclick="kirimPerintah('fogger', 'OFF')" disabled>OFF</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-label">Alarm Suhu Malam</div>
+          <div id="st-alarm" class="status-pill st-off">OFF</div>
+          <div class="card-sub">Buzzer Aktif Mode Malam</div>
+        </div>
+      </div>
+    </div>
+
+    <footer id="last-update">Menunggu data pertama dari ESP32...</footer>
+  </div>
+
+  <script>
+    const BROKER_URL   = "wss://iaa1a1da.ala.asia-southeast1.emqxsl.com:8084/mqtt";
+    const MQTT_USER    = "GREENHOUSE";
+    const MQTT_PASS    = "123456789";
+    const TOPIC_DATA   = "smartgreenhouse/project01/data";
+    const TOPIC_STATUS = "smartgreenhouse/project01/status";
+    const TOPIC_CMD    = "smartgreenhouse/project01/cmd";
+
+    const connBadge    = document.getElementById("conn-badge");
+    const offlineAlert = document.getElementById("offline-alert");
+    const sensorAlert  = document.getElementById("sensor-alert");
+    const panels       = document.getElementById("dashboard-panels");
+    const valMode      = document.getElementById("val-mode");
+    const valSuhu      = document.getElementById("val-suhu");
+    const valLembab    = document.getElementById("val-lembab");
+    const stKipas      = document.getElementById("st-kipas");
+    const subKipas     = document.getElementById("sub-kipas");
+    const stFogger     = document.getElementById("st-fogger");
+    const subFogger    = document.getElementById("sub-fogger");
+    const stAlarm      = document.getElementById("st-alarm");
+    const lastUpdate   = document.getElementById("last-update");
+    const tombolKontrol = document.querySelectorAll(".btn-ctrl");
+
+    let statusESP = null;
+    let sensorSedangError = false;
+
+    function perbaruiStatusTombol() {
+      const bolehKontrol = (client && client.connected && statusESP === "online" && !sensorSedangError);
+      tombolKontrol.forEach(btn => {
+        btn.disabled = !bolehKontrol;
+      });
+    }
+
+    function kirimPerintah(target, aksi) {
+      if (!client || !client.connected || statusESP !== "online") return;
+      const payload = JSON.stringify({ target: target, aksi: aksi });
+      client.publish(TOPIC_CMD, payload, { qos: 0, retain: false });
+    }
+
+    function resetTampilanError() {
+      valMode.textContent = "--";
+      valMode.className = "status-pill st-off";
+      valSuhu.textContent = "--.- °C";
+      valLembab.textContent = "-- %";
+
+      stKipas.textContent = "OFF";
+      stKipas.className = "status-pill st-off";
+      subKipas.textContent = "Relay Ch 1 (Otomatis)";
+      subKipas.classList.remove("is-override");
+
+      stFogger.textContent = "OFF";
+      stFogger.className = "status-pill st-off";
+      subFogger.textContent = "Relay Ch 2 (Otomatis)";
+      subFogger.classList.remove("is-override");
+
+      stAlarm.textContent = "OFF";
+      stAlarm.className = "status-pill st-off";
+    }
+
+    const client = mqtt.connect(BROKER_URL, {
+      clientId: "WebGH-" + Math.random().toString(16).substr(2, 8),
+      username: MQTT_USER,
+      password: MQTT_PASS,
+      clean: true,
+      reconnectPeriod: 3000
+    });
+
+    client.on("connect", () => {
+      if (statusESP === null) {
+        connBadge.textContent = "Menunggu ESP32...";
+        connBadge.className = "badge conn-wait";
+      }
+      client.subscribe([TOPIC_DATA, TOPIC_STATUS]);
+      perbaruiStatusTombol();
+    });
+
+    client.on("reconnect", () => {
+      connBadge.textContent = "Menghubungkan ulang...";
+      connBadge.className = "badge conn-wait";
+      perbaruiStatusTombol();
+    });
+
+    client.on("offline", () => {
+      connBadge.textContent = "Browser Offline";
+      connBadge.className = "badge conn-err";
+      perbaruiStatusTombol();
+    });
+
+    client.on("error", () => {
+      connBadge.textContent = "Gagal Login / Koneksi";
+      connBadge.className = "badge conn-err";
+      perbaruiStatusTombol();
+    });
+
+    client.on("message", (topic, message) => {
+      const teks = message.toString().trim();
+
+      if (topic === TOPIC_STATUS) {
+        statusESP = teks;
+        if (teks === "online") {
+          connBadge.textContent = "ESP32 Online";
+          connBadge.className = "badge conn-ok";
+          offlineAlert.style.display = "none";
+          panels.classList.remove("is-offline");
+        } else {
+          connBadge.textContent = "ESP32 Offline";
+          connBadge.className = "badge conn-err";
+          offlineAlert.style.display = "block";
+          panels.classList.add("is-offline");
+        }
+        perbaruiStatusTombol();
+        return;
+      }
+
+      if (topic === TOPIC_DATA) {
+        try {
+          const data = JSON.parse(teks);
+          const waktu = new Date().toLocaleTimeString("id-ID");
+
+          if (data.error) {
+            sensorSedangError = true;
+            sensorAlert.style.display = "block";
+            resetTampilanError();
+            perbaruiStatusTombol();
+            lastUpdate.textContent = "Sensor Error (Aktuator dimatikan) pukul " + waktu;
+            return;
+          }
+
+          sensorSedangError = false;
+          sensorAlert.style.display = "none";
+          perbaruiStatusTombol();
+
+          valMode.textContent = data.mode;
+          valMode.className = "status-pill " + (data.mode === "MALAM" ? "st-malam" : "st-siang");
+
+          valSuhu.textContent = Number(data.suhu).toFixed(1) + " °C";
+          valLembab.textContent = Number(data.lembab).toFixed(0) + " %";
+
+          stKipas.textContent = data.kipas;
+          stKipas.className = "status-pill " + (data.kipas === "ON" ? "st-on" : "st-off");
+          if (data.ovKipas) {
+            subKipas.textContent = "Override Manual (5 dtk)";
+            subKipas.classList.add("is-override");
+          } else {
+            subKipas.textContent = "Relay Ch 1 (Otomatis)";
+            subKipas.classList.remove("is-override");
+          }
+
+          stFogger.textContent = data.fogger === "HLD" ? "HOLD" : data.fogger;
+          if (data.fogger === "ON") stFogger.className = "status-pill st-on";
+          else if (data.fogger === "HLD") stFogger.className = "status-pill st-hold";
+          else stFogger.className = "status-pill st-off";
+
+          if (data.ovFogger) {
+            subFogger.textContent = "Override Manual (5 dtk)";
+            subFogger.classList.add("is-override");
+          } else {
+            subFogger.textContent = "Relay Ch 2 (Otomatis)";
+            subFogger.classList.remove("is-override");
+          }
+
+          stAlarm.textContent = data.alarm;
+          stAlarm.className = "status-pill " + (data.alarm === "ON" ? "st-alarm" : "st-off");
+
+          lastUpdate.textContent = (statusESP === "offline"
+            ? "Data terakhir sebelum offline diterima pukul "
+            : "Data real-time diperbarui pukul ") + waktu;
+        } catch (e) {
+          console.error("Format JSON tidak valid:", e);
+        }
+      }
+    });
+  </script>
+</body>
+</html>
